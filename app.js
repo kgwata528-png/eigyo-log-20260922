@@ -1537,6 +1537,7 @@ function applyMapFilters() {
       m.setMap(show ? map : null);
     }
   });
+  updateVisitLegend();
 }
 
 // ── 日付パース用の安全な関数 ──
@@ -2154,6 +2155,7 @@ function applyFolderMapFilter(personKeys) {
       m.setMap(show ? map : null);
     }
   });
+  updateVisitLegend();
 
   // バナーは body 直下に fixed で追加（#tab-map の position を変えると地図が崩れるため）
   let banner = document.getElementById('folder-map-banner');
@@ -2214,7 +2216,7 @@ function clearAllData() {
   }
 }
 // ── 訪問経過日数によるピン形状 ──
-// 7日以内: ▲（訪問済み） / 8〜30日: ●（通常） / 31日以上: ✕（ご無沙汰）
+// 7日以内: ●（訪問済み） / 8〜30日: ▲（そろそろ） / 31日以上・不明: ✕（ご無沙汰）
 const VISIT_RECENT_DAYS = 7;
 const VISIT_STALE_DAYS = 30;
 const PIN_PATH_TRIANGLE = 'M 0 -1.15 L 1.1 0.75 L -1.1 0.75 Z';
@@ -2222,20 +2224,39 @@ const PIN_PATH_CROSS = 'M 0.41 -1 L 1 -0.41 L 0.59 0 L 1 0.41 L 0.41 1 L 0 0.59 
 
 function getVisitShape(daysAgo) {
   if (daysAgo !== null && daysAgo <= VISIT_RECENT_DAYS) {
-    return { path: PIN_PATH_TRIANGLE, scale: 9, strokeColor: '#FFFFFF', labelOrigin: new google.maps.Point(0, 0.2), mark: '▲' };
+    return { cat: 'recent', path: google.maps.SymbolPath.CIRCLE, scale: 6.5, strokeColor: '#FFFFFF', labelOrigin: new google.maps.Point(0, 0), mark: '●' };
   }
-  if (daysAgo !== null && daysAgo > VISIT_STALE_DAYS) {
-    return { path: PIN_PATH_CROSS, scale: 9, strokeColor: '#333333', labelOrigin: new google.maps.Point(0, 0), mark: '✕' };
+  if (daysAgo !== null && daysAgo <= VISIT_STALE_DAYS) {
+    return { cat: 'mid', path: PIN_PATH_TRIANGLE, scale: 9, strokeColor: '#FFFFFF', labelOrigin: new google.maps.Point(0, 0.2), mark: '▲' };
   }
-  return { path: google.maps.SymbolPath.CIRCLE, scale: 6.5, strokeColor: '#FFFFFF', labelOrigin: new google.maps.Point(0, 0), mark: '●' };
+  return { cat: 'stale', path: PIN_PATH_CROSS, scale: 9, strokeColor: '#333333', labelOrigin: new google.maps.Point(0, 0), mark: '✕' };
 }
 
-// 地図左下にピン形状の凡例を表示
+// 地図左下にピン形状の凡例（件数・割合つき）を表示
 function addVisitLegend() {
   const div = document.createElement('div');
+  div.id = 'visit-legend';
   div.style.cssText = 'background:rgba(255,255,255,0.92); margin:8px; padding:4px 8px; border-radius:6px; font-size:11px; color:#333; box-shadow:0 1px 3px rgba(0,0,0,0.3); line-height:1.6;';
-  div.textContent = `▲ ${VISIT_RECENT_DAYS}日以内　● ${VISIT_RECENT_DAYS + 1}〜${VISIT_STALE_DAYS}日　✕ ${VISIT_STALE_DAYS + 1}日以上`;
   map.controls[google.maps.ControlPosition.LEFT_BOTTOM].push(div);
+  updateVisitLegend();
+}
+
+// 地図に表示中（フィルター後）のピンを数えて割合を更新
+function updateVisitLegend() {
+  const div = document.getElementById('visit-legend');
+  if (!div) return;
+  const counts = { recent: 0, mid: 0, stale: 0 };
+  (visitMarkers || []).forEach(m => {
+    if (m && m.getMap() && counts[m._visitCat] !== undefined) counts[m._visitCat]++;
+  });
+  const total = counts.recent + counts.mid + counts.stale;
+  const pct = n => total ? Math.round(n / total * 100) + '%' : '-';
+  const row = (mark, label, n) => `<div>${mark} ${label}：${n}件（${pct(n)}）</div>`;
+  div.innerHTML =
+    row('●', `${VISIT_RECENT_DAYS}日以内`, counts.recent) +
+    row('▲', `${VISIT_RECENT_DAYS + 1}〜${VISIT_STALE_DAYS}日`, counts.mid) +
+    row('✕', `${VISIT_STALE_DAYS + 1}日以上`, counts.stale) +
+    `<div style="border-top:1px solid #ddd; margin-top:2px; color:#666;">合計 ${total}件</div>`;
 }
 
 function addVisitMarker(rec) {
@@ -2295,6 +2316,8 @@ function addVisitMarker(rec) {
   marker._recordId = rec.id;
   // ★ 3. フォルダフィルター用に personKey を持たせる
   marker._personKey = personKey;
+  // ★ 4. 凡例の割合集計用に訪問経過区分を持たせる
+  marker._visitCat = shape.cat;
 
   // ★ 吹き出し（InfoWindow）の作成とクリック処理
   const contentString = `
@@ -2364,13 +2387,15 @@ function refreshMapMarkers(reapplyFilters = true) {
     addVisitMarker({ ...latest, lat: withPos.lat, lng: withPos.lng });
   });
 
-  if (!reapplyFilters) return;
-  if (folderMapMode) {
-    const folder = folders.find(f => f.id === currentFolderId);
-    if (folder) applyFolderMapFilter(folder.personKeys);
-  } else {
-    applyMapFilters();
+  if (reapplyFilters) {
+    if (folderMapMode) {
+      const folder = folders.find(f => f.id === currentFolderId);
+      if (folder) applyFolderMapFilter(folder.personKeys);
+    } else {
+      applyMapFilters();
+    }
   }
+  updateVisitLegend();
 }
 
 // ── 現在地に移動 ──
