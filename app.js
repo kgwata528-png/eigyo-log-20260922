@@ -227,6 +227,51 @@ function renderMonthlyStats() {
   document.getElementById('m-face-bar').style.width = `${faceRate}%`;
   document.getElementById('m-intercom-bar').style.width = `${intercomRate}%`;
   document.getElementById('m-absent-bar').style.width = `${absentRate}%`;
+
+  renderDailyStats(monthRecs, y);
+}
+
+// 日別の訪問件数（初訪・再訪 × 不在・インターホン・対面）
+function renderDailyStats(monthRecs, year) {
+  const el = document.getElementById('m-daily');
+  if (!el) return;
+  const days = {}; // key: 日(1〜31)
+  monthRecs.forEach(r => {
+    let day;
+    if (r.timestamp) day = new Date(r.timestamp).getDate();
+    else {
+      const parts = r.date.replace(/[年月\/]/g, '/').split('/');
+      day = parseInt(parts[1]);
+    }
+    if (!day) return;
+    if (!days[day]) days[day] = emptyCounters('');
+    const v = counterVisit(r) === '再訪' ? 'revisit' : 'first';
+    const t = { '不在': 'absent', 'インターホン': 'intercom', '対面': 'face' }[r.response];
+    if (t) days[day][v][t]++;
+  });
+  const keys = Object.keys(days).map(Number).sort((a, b) => b - a);
+  if (!keys.length) {
+    el.innerHTML = '<p class="daily-empty">この月の記録はまだありません</p>';
+    return;
+  }
+  const m = statsMonth.getMonth();
+  const wd = ['日', '月', '火', '水', '木', '金', '土'];
+  const line = (label, c, cls) => {
+    const sub = c.absent + c.intercom + c.face;
+    return `<div class="daily-line"><span class="daily-tag ${cls}">${label}</span>`
+      + `<span class="daily-sub">${sub}件</span>`
+      + `<span class="daily-detail">不在 ${c.absent} / インターホン ${c.intercom} / 対面 ${c.face}</span></div>`;
+  };
+  el.innerHTML = keys.map(day => {
+    const d = days[day];
+    const total = ['first', 'revisit'].reduce((s, v) => s + d[v].absent + d[v].intercom + d[v].face, 0);
+    const w = new Date(year, m, day).getDay();
+    return `<div class="daily-item">`
+      + `<div class="daily-head"><span>${m + 1}/${day}（${wd[w]}）</span><span class="daily-total">計 ${total}件</span></div>`
+      + line('初訪', d.first, '')
+      + line('再訪', d.revisit, 'revisit')
+      + `</div>`;
+  }).join('');
 }
 
 // カウンタータブを開いた時に統計を更新
